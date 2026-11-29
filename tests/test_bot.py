@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import bot
 
@@ -13,6 +13,23 @@ import bot
 class BotTests(unittest.TestCase):
     def tearDown(self) -> None:
         bot.configure_runtime_paths()
+
+    def test_lobby_profile_sync_retries_without_interrupting_active_games(self) -> None:
+        with (
+            patch.dict(os.environ, {"KRIEGSPIEL_SUPPORTED_RULE_VARIANTS": "dutch"}),
+            patch.object(bot, "post_json", side_effect=[bot.requests.ConnectionError(), {}]) as post,
+            patch.object(bot, "get_json", return_value={"games": []}),
+            patch.object(bot, "maybe_create_lobby_game"),
+            patch.object(bot, "maybe_join_bot_lobby_game"),
+            patch.object(bot, "GameRunnerScheduler") as scheduler,
+            patch.object(bot.time, "sleep", side_effect=[None, None, KeyboardInterrupt]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            bot.run_loop(2)
+
+        sync = call("/bots/profile", {"supported_rule_variants": ["dutch"]})
+        self.assertEqual(post.call_args_list, [sync, sync])
+        self.assertEqual(scheduler.return_value.reconcile.call_count, 3)
 
     def test_runtime_paths_isolate_instance_env_and_state(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -44,6 +61,16 @@ class BotTests(unittest.TestCase):
             self.assertEqual(bot.active_game_discovery_limit(), 100)
         with patch.dict(os.environ, {"KRIEGSPIEL_ACTIVE_GAME_DISCOVERY_LIMIT": "invalid"}):
             self.assertEqual(bot.active_game_discovery_limit(), 100)
+
+    def test_default_profile_accepts_dutch_games_and_respects_configured_list(self) -> None:
+        game = {"game_code": "DUT123", "created_by": "randobot", "rule_variant": "dutch"}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(bot.supported_rule_variants(), ["berkeley_any", "dutch"])
+            self.assertEqual(bot.open_bot_lobby_candidates([game], profile_lookup=lambda _: {"role": "bot"}), [game])
+            self.assertEqual(bot.create_payload()["rule_variant"], "berkeley_any")
+        with patch.dict(os.environ, {"KRIEGSPIEL_SUPPORTED_RULE_VARIANTS": "berkeley,unknown,berkeley"}):
+            self.assertEqual(bot.supported_rule_variants(), ["berkeley"])
+            self.assertEqual(bot.open_bot_lobby_candidates([game]), [])
 
     def test_open_bot_lobby_candidates_only_include_other_bot_waiting_games(self) -> None:
         with patch.dict("os.environ", {"KRIEGSPIEL_BOT_USERNAME": "randobotany"}):
@@ -208,6 +235,38 @@ class BotTests(unittest.TestCase):
                 ("/game/game-1/move", {"uci": "d2d4"}),
             ],
         )
+
+    def test_dutch_asks_only_on_a_turn_with_an_explicit_can_i_action(self) -> None:
+        def turn(move, actions):
+            return {
+                "state": "active", "turn": "white", "your_color": "white",
+                "allowed_moves": [move], "possible_actions": actions,
+            }
+
+        states = [
+            turn("e2e4", ["move"]),           # Opening, before the first notice.
+            turn("g1f3", ["move"]),           # The automatic yes already counts.
+            turn("e4d5", ["move", "ask_any"]),
+            turn("f1e2", ["move"]),           # Yes still permits a piece move.
+            turn("h2h3", ["move"]),           # Retry in the same turn.
+        ]
+        done = {"announcement": "MOVE_DONE", "move_done": True}
+        replies = [done, done, {"announcement": "HAS_ANY"}, {"announcement": "ILLEGAL_MOVE"}, done]
+        with (
+            patch.object(bot, "get_json", side_effect=states),
+            patch.object(bot, "post_json", side_effect=replies) as post,
+        ):
+            self.assertTrue(bot.maybe_play_game("game-1"))
+            self.assertTrue(bot.maybe_play_game("game-1"))
+            self.assertFalse(bot.maybe_play_game("game-1"))
+            self.assertTrue(bot.maybe_play_game("game-1"))
+        self.assertEqual(post.call_args_list, [
+            call("/game/game-1/move", {"uci": "e2e4"}),
+            call("/game/game-1/move", {"uci": "g1f3"}),
+            call("/game/game-1/ask-any"),
+            call("/game/game-1/move", {"uci": "f1e2"}),
+            call("/game/game-1/move", {"uci": "h2h3"}),
+        ])
 
     def test_maybe_play_game_retries_moves_with_delay_until_one_succeeds(self) -> None:
         state = {

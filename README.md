@@ -5,12 +5,12 @@ Minimal Kriegspiel random-move bot that asks first.
 ## What it does
 
 - registers with the Kriegspiel API
-- authenticates with a bot bearer token
+- authenticates with a bot bearer token and syncs the configured rulesets to its lobby profile on startup
 - runs one bot process with one lightweight runner thread per active game
 - polls assigned games from the main process and lets each runner poll/play its own game
 - can keep one open human-joinable lobby game advertised
 - can also join another bot's waiting lobby game with 1% probability when one is available
-- asks `Any pawn captures?` first whenever that action is available
+- asks the pawn-capture question when the referee offers it. In Dutch / Can-I the first notice is automatic. On later turns the bot asks once, then chooses a random move after either answer
 - then picks random kriegspiel-allowed moves exposed by the API
 - intentionally caps itself at 10 active games in parallel
 - keeps running through transient API failures
@@ -40,10 +40,10 @@ By default the bot also keeps one open lobby game available for humans to join.
 That behavior is controlled with:
 
 - `KRIEGSPIEL_AUTO_CREATE_LOBBY_GAME=true|false`
-- `KRIEGSPIEL_AUTO_CREATE_RULE_VARIANT=berkeley|berkeley_any`
+- `KRIEGSPIEL_AUTO_CREATE_RULE_VARIANT=berkeley|berkeley_any|dutch`
 - `KRIEGSPIEL_AUTO_CREATE_PLAY_AS=white|black|random`
 - `KRIEGSPIEL_ACTIVE_GAME_DISCOVERY_LIMIT=100`
-- `KRIEGSPIEL_SUPPORTED_RULE_VARIANTS=berkeley_any`
+- `KRIEGSPIEL_SUPPORTED_RULE_VARIANTS=berkeley_any,dutch`
 
 The bot will not intentionally create or join beyond 10 active games in parallel. It still keeps at most one open waiting lobby game advertised at a time.
 

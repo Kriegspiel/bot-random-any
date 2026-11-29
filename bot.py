@@ -2,7 +2,7 @@
 
 This bot behaves like the plain random bot, but whenever the server offers the
 "ask any pawn captures?" action it uses that first, refreshes its state, and
-then picks a random allowed move from the narrower follow-up position.
+then picks a random allowed move from the refreshed position.
 """
 
 import argparse
@@ -29,6 +29,8 @@ BOT_GAME_PICK_PROBABILITY = float(os.environ.get("BOT_GAME_PICK_PROBABILITY", "0
 MAX_ACTIVE_GAMES = int(os.environ.get("KRIEGSPIEL_MAX_ACTIVE_GAMES", "10"))
 DEFAULT_ACTIVE_GAME_DISCOVERY_LIMIT = 100
 FAILED_MOVE_RETRY_DELAY_SECONDS = 1
+DEFAULT_SUPPORTED_RULE_VARIANTS = ("berkeley_any", "dutch")
+SUPPORTED_RULE_VARIANTS = ("berkeley", *DEFAULT_SUPPORTED_RULE_VARIANTS)
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 
 logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO), format="%(levelname)s %(message)s")
@@ -175,13 +177,13 @@ def create_payload() -> dict[str, str]:
 
 
 def supported_rule_variants() -> list[str]:
-    raw = os.environ.get("KRIEGSPIEL_SUPPORTED_RULE_VARIANTS", "berkeley_any")
+    raw = os.environ.get("KRIEGSPIEL_SUPPORTED_RULE_VARIANTS", ",".join(DEFAULT_SUPPORTED_RULE_VARIANTS))
     variants: list[str] = []
     for item in raw.split(","):
         value = item.strip()
-        if value in {"berkeley", "berkeley_any"} and value not in variants:
+        if value in SUPPORTED_RULE_VARIANTS and value not in variants:
             variants.append(value)
-    return variants or ["berkeley_any"]
+    return variants or list(DEFAULT_SUPPORTED_RULE_VARIANTS)
 
 
 def active_games(games: list[dict]) -> list[dict]:
@@ -481,8 +483,15 @@ def run_loop(poll_seconds: float) -> None:
     discovery_limit = active_game_discovery_limit()
     logger.info("active-game discovery limit configured: max=%s", discovery_limit)
     scheduler = GameRunnerScheduler(poll_seconds=poll_seconds)
+    profile_synced = False
     try:
         while True:
+            if not profile_synced:
+                try:
+                    post_json("/bots/profile", {"supported_rule_variants": supported_rule_variants()})
+                    profile_synced = True
+                except requests.RequestException as exc:
+                    logger.warning("bot profile sync failed: %s", exc)
             try:
                 mine = get_json(f"/game/mine/active?limit={discovery_limit}")
                 games = mine.get("games", [])
