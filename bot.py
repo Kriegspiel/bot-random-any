@@ -488,7 +488,7 @@ def run_loop(poll_seconds: float) -> None:
         while True:
             if not profile_synced:
                 try:
-                    post_json("/bots/profile", {"supported_rule_variants": supported_rule_variants()})
+                    post_json("/bots/profile", {"follow_human_spectators": True, "supported_rule_variants": supported_rule_variants()})
                     profile_synced = True
                 except requests.RequestException as exc:
                     logger.warning("bot profile sync failed: %s", exc)
