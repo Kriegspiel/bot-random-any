@@ -27,7 +27,7 @@ class BotTests(unittest.TestCase):
         ):
             bot.run_loop(2)
 
-        sync = call("/bots/profile", {"supported_rule_variants": ["dutch"]})
+        sync = call("/bots/profile", {"follow_human_spectators": True, "supported_rule_variants": ["dutch"]})
         self.assertEqual(post.call_args_list, [sync, sync])
         self.assertEqual(scheduler.return_value.reconcile.call_count, 3)
 
