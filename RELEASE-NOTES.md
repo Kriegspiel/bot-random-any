@@ -5,6 +5,12 @@ current repository state. Add a new section at the top for runtime,
 deployment-facing, or user-visible bot behavior changes. Test-only and
 docs-only changes do not need entries unless they affect operator workflow.
 
+## 1.0.3 — Public spectator preference
+
+The bot selects Public for its seat when it discovers an active game, including
+after a restart. The opponent can still limit or disable viewing. Failed
+requests retry on the next poll while play continues.
+
 ## 1.0.2 — Spectator consent
 
 The bot opts in to the human opponent’s spectator setting and individual approvals for each game. Spectating starts off.
