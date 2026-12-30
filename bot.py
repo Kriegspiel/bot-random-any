@@ -149,14 +149,16 @@ def get_public_user(username: str) -> dict:
     return response.json()
 
 
-def post_json(path: str, payload: dict | None = None) -> dict:
+def post_json(
+    path: str, payload: dict | None = None, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> dict:
     """POST JSON to the API and return the decoded payload."""
 
     response = requests.post(
         f"{base_url()}{path}",
         headers=auth_headers(),
         json=payload or {},
-        timeout=DEFAULT_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     response.raise_for_status()
     return response.json()
@@ -433,6 +435,7 @@ class GameRunnerScheduler:
         self.poll_seconds = poll_seconds
         self.runner_factory = runner_factory or (lambda game_id: GameRunner(game_id, poll_seconds=poll_seconds))
         self.runners: dict[str, Any] = {}
+        self.spectators_synced: set[str] = set()
 
     @staticmethod
     def game_id_for(game: dict[str, Any]) -> str:
@@ -461,6 +464,16 @@ class GameRunnerScheduler:
             self.runners.pop(game_id, None)
 
         self.prune_finished()
+
+        # Start all move runners before spectator I/O. The more restrictive seat wins.
+        self.spectators_synced.intersection_update(active_ids)
+        for game_id in sorted(active_ids - self.spectators_synced):
+            try:
+                post_json(f"/game/{game_id}/spectators", {"mode": "public"}, timeout=2)
+            except requests.RequestException:
+                logger.warning("%s: will retry spectator preference", game_id)
+            else:
+                self.spectators_synced.add(game_id)
 
     def prune_finished(self) -> None:
         for game_id, runner in list(self.runners.items()):
